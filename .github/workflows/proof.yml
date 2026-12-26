@@ -53,6 +53,8 @@ jobs:
           set +e
           export TC_USER="$(id -u):$(id -g)"
           ./gradlew --stop >/dev/null
+          mkdir -p /tmp/results
+          CERT=$PWD/jetcd-core/src/test/resources/ssl/cert
           if [ "$AT" != now ]; then
             REAL0=$(date +%s)
             sudo timedatectl set-ntp false || true
@@ -69,10 +71,51 @@ jobs:
           echo "runner clock before the tests: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
           echo "JVM clock before the tests: $(java proof/Now.java)"
           echo "container clock before the tests: $(docker run --rm --network none busybox:1.36 date -u '+%Y-%m-%d %H:%M:%S' 2>&1) UTC"
-          ./gradlew --offline :jetcd-core:cleanTest :jetcd-core:test $TESTS
-          rc=$?
+
+          echo "== control: etcd started the way the launcher starts it, one handshake from the JDK that trusts ca.pem and checks the name etcd0"
+          docker run -d --name probe --user "$TC_USER" -p 127.0.0.1:12379:2379 \
+            -v "$CERT/etcd0.pem:/etc/ssl/etcd/server.pem:ro" -v "$CERT/etcd0-key.pem:/etc/ssl/etcd/server-key.pem:ro" \
+            "$ETCD_IMAGE" etcd --name etcd0 --advertise-client-urls https://0.0.0.0:2379 --listen-client-urls https://0.0.0.0:2379 \
+            --data-dir /tmp/etcd-data --cert-file /etc/ssl/etcd/server.pem --key-file /etc/ssl/etcd/server-key.pem >/dev/null
+          java proof/Handshake.java 127.0.0.1 12379 etcd0 "$CERT/ca.pem"
+          echo "control exit: $?"
+          echo "etcd in that container, first log line: $(docker logs probe 2>&1 | head -1 | cut -c1-120)"
+          docker rm -f probe >/dev/null
+
+          hung=0
+          run_class() {
+            echo "== $1 (stopped if it has no result after $2 s)"
+            ./gradlew --offline :jetcd-core:cleanTest :jetcd-core:test --tests "$1" > /tmp/gradle.txt 2>&1 &
+            gp=$!
+            waited=0
+            while kill -0 $gp 2>/dev/null && [ $waited -lt $2 ]; do sleep 5; waited=$((waited+5)); done
+            if kill -0 $gp 2>/dev/null; then
+              echo "$1: no result after ${waited} s. Stack of the test thread:"
+              for p in $(pgrep -f 'Gradle Test Executor'); do
+                jstack "$p" | awk '/^"Test worker"/{f=1} f&&/^$/{exit} f' | head -45
+              done
+              pkill -9 -f 'Gradle Test Executor'
+              sleep 5
+              kill $gp 2>/dev/null
+              ./gradlew --stop >/dev/null 2>&1
+              pkill -9 -f GradleDaemon
+              hung=$((hung+1))
+              echo "$1: STOPPED, no result"
+            fi
+            wait $gp
+            code=$?
+            sed 's/\x1b\[[0-9;]*[A-Za-z]//g' /tmp/gradle.txt | grep -E 'BUILD|tests completed|Executed|FAILED|Exception' | cut -c1-200 | head -12
+            echo "$1: gradle exit $code"
+            for x in jetcd-core/build/test-results/test/TEST-*.xml; do [ -f "$x" ] && cp "$x" /tmp/results/; done
+            [ $code -ne 0 ] && rc=1
+          }
+          rc=0
+          run_class io.etcd.jetcd.impl.SslTest 90
+          run_class io.etcd.jetcd.impl.auth.AuthTokenRefreshTest 200
+          run_class io.etcd.jetcd.impl.WatchTokenExpireTest 330
           echo "runner clock after the tests: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
           echo "== measured run: $CERTS files, clock at $AT"
-          python3 proof/summary.py jetcd-core/build/test-results/test
-          echo "gradle exit: $rc"
+          python3 proof/summary.py /tmp/results
+          echo "test classes stopped without a result: $hung of 3"
+          echo "result: $rc"
           exit $rc
