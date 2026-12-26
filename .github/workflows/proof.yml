@@ -41,8 +41,14 @@ jobs:
           export TC_USER="$(id -u):$(id -g)"
           docker pull -q busybox:1.36 || echo "busybox not pulled"
           echo "runner clock: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
-          ./gradlew :jetcd-core:test $TESTS
-          rc=$?
+          # Maven Central answers 429 at times; try again while the build stops before any test ran.
+          for try in 1 2 3 4 5 6; do
+            ./gradlew :jetcd-core:test $TESTS
+            rc=$?
+            ls jetcd-core/build/test-results/test/TEST-*.xml >/dev/null 2>&1 && break
+            echo "no test ran (attempt $try), waiting"
+            sleep $((try * 20))
+          done
           echo "== first run, real clock"
           python3 proof/summary.py jetcd-core/build/test-results/test
           echo "first run gradle exit: $rc"
@@ -52,6 +58,10 @@ jobs:
         run: |
           set +e
           export TC_USER="$(id -u):$(id -g)"
+          if ! ls jetcd-core/build/test-results/test/TEST-*.xml >/dev/null 2>&1; then
+            echo "SETUP FAILED: the first run never reached the tests, so nothing was measured"
+            exit 3
+          fi
           ./gradlew --stop >/dev/null
           mkdir -p /tmp/results
           CERT=$PWD/jetcd-core/src/test/resources/ssl/cert
