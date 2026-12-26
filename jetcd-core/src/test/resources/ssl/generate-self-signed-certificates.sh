@@ -22,8 +22,8 @@ export CERT_HOME=$ROOT/cert/
 mkdir -p "$CERT_HOME"
 cd "$CERT_HOME" || exit
 
-echo '{"CN":"CA","key":{"algo":"rsa","size":2048}}' | cfssl gencert -initca - | cfssljson -bare ca -
-echo '{"signing":{"default":{"expiry":"43800h","usages":["signing","key encipherment","server auth","client auth"]}}}' > ca-config.json
+echo '{"CN":"CA","key":{"algo":"rsa","size":2048},"ca":{"expiry":"876000h"}}' | cfssl gencert -initca - | cfssljson -bare ca -
+echo '{"signing":{"default":{"expiry":"876000h","usages":["signing","key encipherment","server auth","client auth"]}}}' > ca-config.json
 
 export ADDRESS=etcd-ssl
 export NAME=server
