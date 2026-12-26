@@ -37,6 +37,7 @@ jobs:
           sha256sum ca.pem etcd0.pem etcd0-key.pem
       - name: download, compile and one run of the tests, all with the real clock
         run: |
+          set +e
           export TC_USER="$(id -u):$(id -g)"
           docker pull -q busybox:1.36 || echo "busybox not pulled"
           echo "runner clock: $(date -u '+%Y-%m-%d %H:%M:%S') UTC"
@@ -44,11 +45,12 @@ jobs:
           rc=$?
           echo "== first run, real clock"
           python3 proof/summary.py jetcd-core/build/test-results/test
-          echo "gradle exit: $rc"
+          echo "first run gradle exit: $rc"
           docker images --format '{{.Repository}}:{{.Tag}}'
         continue-on-error: true
       - name: tests, offline, with the clock at ${{ matrix.at }}
         run: |
+          set +e
           export TC_USER="$(id -u):$(id -g)"
           ./gradlew --stop >/dev/null
           if [ "$AT" != now ]; then
