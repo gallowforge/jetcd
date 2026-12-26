@@ -1,0 +1,25 @@
+name: proof-full
+# The project's own checks and build workflows, unchanged, on the branch with the regenerated certificates.
+on:
+  push:
+    branches: [proof-full-suite]
+permissions:
+  contents: read
+jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version:
+          - 11
+          - 17
+          - 21
+        etcd:
+          - quay.io/coreos/etcd:v3.5.29
+          - quay.io/coreos/etcd:v3.6.11
+    uses: ./.github/workflows/build.yml
+    with:
+      javaVersion: "${{ matrix.java-version }}"
+      etcdImage: "${{ matrix.etcd }}"
